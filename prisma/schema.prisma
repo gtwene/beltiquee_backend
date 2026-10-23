@@ -1,0 +1,440 @@
+// This is your UPDATED Prisma schema file with discount system
+// Replace your existing schema.prisma with this
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum InventoryChangeType {
+  RESTOCK              // Admin added new stock
+  ADJUSTMENT           // Manual correction (stock count fix)
+  DAMAGED              // Stock removed due to damage/loss/expiry
+  SALE                 // Stock reduced by a customer order (or a manual invoice marked Paid)
+  ORDER_CANCELLED      // Stock restored because an order was cancelled
+  INVOICE_REVERSED     // Stock restored because a paid manual invoice was moved off Paid
+}
+
+enum InvoiceStatus {
+  PENDING     // Issued, not yet paid
+  PAID
+  CANCELLED
+}
+
+model User {
+  id        String   @id @default(uuid())
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  phone     String?
+  role      Role     @default(CUSTOMER)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  addresses Address[]
+  orders    Order[]
+  cart      Cart?
+  reviews   Review[]
+  inventoryLogs InventoryLog[]
+  invoicesAsCustomer Invoice[] @relation("InvoiceCustomer") // invoices billed to this user, if they're a registered customer
+  invoicesIssued     Invoice[] @relation("InvoiceIssuer")   // invoices this admin created
+
+  @@map("users")
+}
+
+// model Category {
+//   id          String   @id @default(uuid())
+//   name        String   @unique
+//   slug        String   @unique
+//   description String?  @db.Text
+//   image       String?
+//   isActive    Boolean  @default(true)
+//   createdAt   DateTime @default(now())
+//   updatedAt   DateTime @updatedAt
+
+//   products Product[]
+
+//   @@map("categories")
+// }
+
+model Category {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  slug        String   @unique
+  description String?  @db.Text
+  image       String?
+  isActive    Boolean  @default(true)
+  parentId    String?                    // NEW — null = Main category
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent      Category?   @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children    Category[]  @relation("CategoryHierarchy")
+  products    Product[]
+
+  @@index([parentId])
+  @@map("categories")
+}
+
+// model Product {
+//   id                 String   @id @default(uuid())
+//   name               String
+//   slug               String   @unique
+//   description        String?  @db.Text
+//   price              Decimal  @db.Decimal(10, 2)
+//   comparePrice       Decimal? @db.Decimal(10, 2)
+//   costPrice          Decimal? @db.Decimal(10, 2)
+  
+//   // NEW DISCOUNT FIELDS
+//   originalPrice      Decimal? @db.Decimal(10, 2)
+//   discountPercentage Int      @default(0)
+  
+//   sku                String?  @unique
+//   stock              Int      @default(0)
+//   isActive           Boolean  @default(true)
+//   isFeatured         Boolean  @default(false)
+//   categoryId         String
+//   createdAt          DateTime @default(now())
+//   updatedAt          DateTime @updatedAt
+
+//   category      Category              @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+//   images        ProductImage[]
+//   cartItems     CartItem[]
+//   orderItems    OrderItem[]
+//   reviews       Review[]
+//   discountCodes DiscountCodeProduct[] // NEW: Products that can use discount codes
+
+//   @@index([categoryId])
+//   @@map("products")
+// }
+
+model Product {
+  id                 String   @id @default(uuid())
+  name               String
+  slug               String   @unique
+  description        String?  @db.Text
+  directions         String?  @db.Text   // NEW
+  ingredients        String?  @db.Text   // NEW
+  skinType           String?             // NEW e.g. "Oily, Dry, Combination"
+  price              Decimal  @db.Decimal(10, 2)
+  comparePrice       Decimal? @db.Decimal(10, 2)
+  costPrice          Decimal? @db.Decimal(10, 2)
+  originalPrice      Decimal? @db.Decimal(10, 2)
+  discountPercentage Int      @default(0)
+  sku                String?  @unique
+  stock              Int      @default(0)
+  lowStockThreshold  Int      @default(5)
+  isActive           Boolean  @default(true)
+  isFeatured         Boolean  @default(false)
+  categoryId         String
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  category      Category              @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  images        ProductImage[]
+  cartItems     CartItem[]
+  orderItems    OrderItem[]
+  reviews       Review[]
+  discountCodes DiscountCodeProduct[]
+  inventoryLogs InventoryLog[]
+  invoiceItems  InvoiceItem[]
+
+  @@index([categoryId])
+  @@map("products")
+}
+
+model ProductImage {
+  id        String   @id @default(uuid())
+  url       String
+  alt       String?
+  isPrimary Boolean  @default(false)
+  productId String
+  createdAt DateTime @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+  @@map("product_images")
+}
+
+// NEW MODEL: Inventory movement log — every stock change (restock, sale,
+// manual adjustment, damage, cancellation restore) is recorded here so
+// admins have a full audit trail per product.
+model InventoryLog {
+  id             String              @id @default(uuid())
+  productId      String
+  type           InventoryChangeType
+  quantityChange Int                 // positive = stock added, negative = stock removed
+  previousStock  Int
+  newStock       Int
+  reason         String?             @db.Text
+  reference      String?             // e.g. order number, for SALE/ORDER_CANCELLED entries
+  userId         String?             // admin who made a manual change; null for system-triggered entries
+  createdAt      DateTime            @default(now())
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId])
+  @@index([type])
+  @@index([userId])
+  @@map("inventory_logs")
+}
+
+// NEW MODEL: Invoice — admin-issued bill for a client. Can be generated
+// from an existing Order (items/customer snapshot copied over) or built
+// entirely by hand for a client who didn't order through the storefront
+// (e.g. a phone order or a wholesale client). Billing details are
+// snapshotted onto the invoice itself so it stays accurate even if the
+// linked order, user, or address record changes later.
+model Invoice {
+  id            String        @id @default(uuid())
+  invoiceNumber String        @unique
+  orderId       String?       // null for a manual invoice not tied to an order
+  userId        String?       // the registered customer this invoice is for, if any
+
+  customerName    String
+  customerEmail   String?
+  customerPhone   String?
+  billingAddress  String?     @db.Text
+
+  subtotal       Decimal       @db.Decimal(10, 2)
+  discountAmount Decimal       @db.Decimal(10, 2) @default(0)
+  shipping       Decimal       @db.Decimal(10, 2) @default(0)
+  tax            Decimal       @db.Decimal(10, 2) @default(0)
+  total          Decimal       @db.Decimal(10, 2)
+
+  status    InvoiceStatus @default(PENDING)
+  notes     String?       @db.Text
+  issueDate DateTime      @default(now())
+  dueDate   DateTime?
+
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  order     Order?        @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  user      User?         @relation("InvoiceCustomer", fields: [userId], references: [id], onDelete: SetNull)
+  createdBy User          @relation("InvoiceIssuer", fields: [createdById], references: [id], onDelete: Restrict)
+  items     InvoiceItem[]
+
+  @@index([orderId])
+  @@index([userId])
+  @@index([status])
+  @@map("invoices")
+}
+
+// NEW MODEL: One line item on an invoice — either copied from an
+// OrderItem (productId set) or typed by hand on a manual invoice
+// (productId null, description free-typed).
+model InvoiceItem {
+  id          String   @id @default(uuid())
+  invoiceId   String
+  productId   String?
+  description String
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(10, 2)
+  unitCost    Decimal? @db.Decimal(10, 2) // product's cost price when this line was created; null if not linked to a product or it had no cost price set. Used to work out profit once a manual invoice is marked Paid.
+  total       Decimal  @db.Decimal(10, 2)
+  createdAt   DateTime @default(now())
+
+  invoice Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([invoiceId])
+  @@index([productId])
+  @@map("invoice_items")
+}
+
+// NEW MODEL: Discount Code
+// model DiscountCode {
+//   id          String   @id @default(uuid())
+//   code        String   @unique
+//   percentage  Int
+//   description String?  @db.Text
+//   expiryDate  DateTime
+//   isActive    Boolean  @default(true)
+//   usageCount  Int      @default(0)
+//   createdAt   DateTime @default(now())
+//   updatedAt   DateTime @updatedAt
+
+//   products DiscountCodeProduct[]
+
+//   @@index([code])
+//   @@map("discount_codes")
+// }
+
+model DiscountCode {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  percentage  Int
+  description String?  @db.Text
+  expiryDate  DateTime
+  isActive    Boolean  @default(true)
+  usageCount  Int      @default(0)
+  maxUsage    Int?     // optional cap, null = unlimited
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  products DiscountCodeProduct[]
+
+  @@index([code])
+  @@map("discount_codes")
+}
+
+// NEW MODEL: Junction table for Discount Code <-> Product (many-to-many)
+model DiscountCodeProduct {
+  id             String   @id @default(uuid())
+  discountCodeId String
+  productId      String
+  createdAt      DateTime @default(now())
+
+  discountCode DiscountCode @relation(fields: [discountCodeId], references: [id], onDelete: Cascade)
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([discountCodeId, productId])
+  @@map("discount_code_products")
+}
+
+model Address {
+  id         String   @id @default(uuid())
+  userId     String
+  fullName   String
+  phone      String
+  address1   String
+  address2   String?
+  city       String
+  state      String
+  country    String
+  postalCode String
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+model Cart {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @default(uuid())
+  cartId    String
+  productId String
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  cart    Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, productId])
+  @@index([cartId])
+  @@index([productId])
+  @@map("cart_items")
+}
+
+model Order {
+  id            String        @id @default(uuid())
+  orderNumber   String        @unique
+  userId        String
+  addressId     String
+  subtotal      Decimal       @db.Decimal(10, 2)
+  shipping      Decimal       @db.Decimal(10, 2) @default(0)
+  tax           Decimal       @db.Decimal(10, 2) @default(0)
+  total         Decimal       @db.Decimal(10, 2)
+  
+  // NEW DISCOUNT FIELDS for orders
+  discountCode  String?
+  discountAmount Decimal?     @db.Decimal(10, 2) @default(0)
+  
+  status        OrderStatus   @default(PENDING)
+  paymentStatus PaymentStatus @default(PENDING)
+  paymentMethod String?
+  notes         String?       @db.Text
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  user     User        @relation(fields: [userId], references: [id])
+  address  Address     @relation(fields: [addressId], references: [id])
+  items    OrderItem[]
+  invoices Invoice[]
+
+  @@index([userId])
+  @@index([addressId])
+  @@index([orderNumber])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String   @id @default(uuid())
+  orderId   String
+  productId String
+  quantity  Int
+  price     Decimal  @db.Decimal(10, 2)
+  total     Decimal  @db.Decimal(10, 2)
+  createdAt DateTime @default(now())
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+  @@map("order_items")
+}
+
+model Review {
+  id        String   @id @default(uuid())
+  userId    String
+  productId String
+  rating    Int
+  comment   String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([productId])
+  @@map("reviews")
+}
