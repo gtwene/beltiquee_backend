@@ -4,7 +4,7 @@ const PDFDocument = require('pdfkit');
 // to update. Defaults match the storefront's existing branding.
 const BUSINESS = {
   name: process.env.BUSINESS_NAME || 'Beltique Clothings',
-  email: process.env.BUSINESS_EMAIL || 'beltiquee@gmail.com',
+  email: process.env.BUSINESS_EMAIL || 'beltiquee1@gmail.com',
   phone: process.env.BUSINESS_PHONE || '0559096679',
   address: process.env.BUSINESS_ADDRESS || 'Accra, Ghana',
 };

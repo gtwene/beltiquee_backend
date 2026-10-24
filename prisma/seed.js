@@ -15,7 +15,7 @@ async function main() {
   console.log("🌱 Starting database seeding...");
 
   // Create Super Admin
-  const superAdminEmail = "admin@ecommerce.com";
+  const superAdminEmail = "beltiquee1@gmail.com";
   const superAdminPassword = "admin123456";
 
   const existingSuperAdmin = await prisma.user.findUnique({
